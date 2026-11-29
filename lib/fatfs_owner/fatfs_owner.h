@@ -20,7 +20,7 @@
 //   - So while a track is streaming, core0 must call PlayAudio::stop() (which unbinds) before any FatFs
 //     call, e.g. before browsing directories or reading tags. After the stream has reached its end,
 //     core0 may use FatFs again (next-track search) before stop()/f_close().
-//   - FatFs is never called from an interrupt handler (decode() in the I2S DMA IRQ only reads ReadBuffer).
+//   - FatFs is never called from an interrupt handler (the decoder in the decode IRQ only reads ReadBuffer).
 //
 // FATFS_ASSERT_OWNER() checks the rule at FatFs call sites. It costs one load and compare and is
 // enabled when NDEBUG is not defined or FATFS_OWNER_CHECK is defined to 1 (cmake -DFATFS_OWNER_CHECK=ON);

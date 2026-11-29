@@ -62,6 +62,7 @@ inline std::map<std::string, std::vector<uint8_t>>& stub_files()
     static std::map<std::string, std::vector<uint8_t>> files;
     return files;
 }
+inline unsigned stub_open_read_delay_us = 0;  // readDelayUs of files opened by f_open()
 static inline FRESULT f_open(FIL* fp, const TCHAR* path, int /*mode*/)
 {
     auto it = stub_files().find(path);
@@ -70,6 +71,7 @@ static inline FRESULT f_open(FIL* fp, const TCHAR* path, int /*mode*/)
     fp->fptr = 0;
     fp->failReadAt = UINT64_MAX;
     fp->failSeek = false;
+    fp->readDelayUs = stub_open_read_delay_us;
     return FR_OK;
 }
 static inline FRESULT f_close(FIL* fp) { fp->file = nullptr; return FR_OK; }

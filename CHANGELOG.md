@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
+### Changed
+* Decode in a low priority software interrupt into a PCM ring buffer (3 x 1152 frames); the I2S DMA interrupt only copies from it (volume, fades, level meter)
+* Decoders implement a common interface (AudioDecoder: open/decode/seek/close); WAV decoding moved to WavDecoder, output unchanged
+* Fades at the end of a track and at pause/stop of 24/32-bit or high sample rate files have their full length (the old decoder sometimes had less data buffered than the fade needed)
 
 ## [v0.9.8] - 2026-08-26
 ### Added

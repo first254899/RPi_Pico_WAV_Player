@@ -14,7 +14,7 @@
 //=================================
 // Interface of ReadBuffer Class
 //=================================
-// core0 (thread and decode() in the I2S DMA IRQ) consumes, core1 reads the bound file with FatFs.
+// core0 (thread, and the decoder in the decode IRQ, see PlayAudio.h) consumes, core1 reads the bound file with FatFs.
 // core1 owns FatFs while it streams: see fatfs_owner.h for the rule.
 class ReadBuffer
 {

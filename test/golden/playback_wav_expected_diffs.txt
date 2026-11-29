@@ -1,0 +1,21 @@
+# scenarios of test/golden/playback_wav.txt (old code as it was) where the output is expected to differ:
+# the old decoder had less data buffered than a fade needed (see test/README.md). They match playback_wav_rdbuf8.txt.
+s16_44k.wav/resume
+s16_44k.wav/vol
+s24_96k.wav/pause
+s24_96k.wav/change
+m24_44k.wav/cont100
+m24_44k.wav/cont65
+m24_44k.wav/resumebad
+s32_44k.wav/resume
+s32_44k.wav/change
+s32_192k.wav/cont100
+s32_192k.wav/cont65
+s32_192k.wav/pause
+s32_192k.wav/stop
+s32_192k.wav/resume
+s32_192k.wav/resumebad
+s32_192k.wav/vol
+s32_192k.wav/change
+s32_192k.wav/pausestop
+f32_48k.wav/pause

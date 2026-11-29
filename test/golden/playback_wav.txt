@@ -1,0 +1,91 @@
+# test_playback results of 08eb5cd (fix/m-issues), RDBUF_SIZE x1: file/scenario hash frames buffers [extra]
+s16_44k.wav/cont100 27a3be2d9f5eb8a8 89475 207 
+s16_44k.wav/cont65 936760619abce194 89475 207 
+s16_44k.wav/pause e3bc067b4e4cc7cc 93951 215 paused_at=29590
+s16_44k.wav/stop 0a0b81ac3d2aaf07 31762 73 
+s16_44k.wav/resume 3e9f6b9993c9ed21 90627 210 fpos=117876 sp=29458
+s16_44k.wav/resumebad 936760619abce194 89475 207 ok=1 sp=0
+s16_44k.wav/vol 8d2193180584a903 89475 207 
+s16_44k.wav/change 00b9c45a9d36319f 91666 177 
+s16_44k.wav/pausestop 1e055048e9b61707 32914 75 
+m16_48k.wav/cont100 3517234c433e863f 61632 107 
+m16_48k.wav/cont65 cb012e6bc4c8d07b 61632 107 
+m16_48k.wav/pause 29940e1cec408ea3 66097 115 paused_at=20161
+m16_48k.wav/stop 03879e0de706fc13 22321 39 
+m16_48k.wav/resume 48d232b8b08d833b 62305 109 fpos=40078 sp=20017
+m16_48k.wav/resumebad cb012e6bc4c8d07b 61632 107 ok=1 sp=0
+m16_48k.wav/vol 292208f49d40c5cf 61153 107 
+m16_48k.wav/change 78f7705c2b8e488c 121748 212 
+m16_48k.wav/pausestop 2e50f9dad3992413 23473 41 
+s24_96k.wav/cont100 d47dfaf7cbc92e60 101155 176 
+s24_96k.wav/cont65 1cc70b8e70c9a47c 101155 176 
+s24_96k.wav/pause f9ff3a220ee3e931 105475 184 paused_at=33639
+s24_96k.wav/stop 31129bdaba5027b3 35655 62 
+s24_96k.wav/resume 6a6b491f46749c14 102307 178 fpos=200150 sp=33351
+s24_96k.wav/resumebad 1cc70b8e70c9a47c 101155 176 ok=1 sp=0
+s24_96k.wav/vol 6563b119b6637087 101155 176 
+s24_96k.wav/change 9346eb0e77aff2b3 65090 114 
+s24_96k.wav/pausestop ae8d7747f9ec4fb3 36807 64 
+m24_44k.wav/cont100 baa41c2eeecef7bb 31163 55 
+m24_44k.wav/cont65 e0a1c71d49de3483 31163 55 
+m24_44k.wav/pause ab65108e9e7f703b 35639 63 paused_at=10152
+m24_44k.wav/stop 5ea39338a43b02af 12324 22 
+m24_44k.wav/resume 57a501cc631987bf 32315 57 fpos=30104 sp=10020
+m24_44k.wav/resumebad e0a1c71d49de3483 31163 55 ok=1 sp=0
+m24_44k.wav/vol 47b31d2a9965f9e3 31163 55 
+m24_44k.wav/change 50c53bdec221c5fc 61748 137 
+m24_44k.wav/pausestop e61ac7b77574eaaf 13476 24 
+s32_44k.wav/cont100 3c398c5043108422 51152 118 
+s32_44k.wav/cont65 ab2e9617e258b270 51152 118 
+s32_44k.wav/pause ecd6dacf7e37fe36 55628 126 paused_at=16815
+s32_44k.wav/stop cfdaa4eaaf3327b5 18987 43 
+s32_44k.wav/resume f2fa4842927818c5 52304 121 fpos=133508 sp=16683
+s32_44k.wav/resumebad ab2e9617e258b270 51152 118 ok=1 sp=0
+s32_44k.wav/vol 2a3f1a9e52fa985f 51152 119 
+s32_44k.wav/change 0df958af62d67290 138412 320 
+s32_44k.wav/pausestop 98a331a729986fb5 20139 45 
+s32_192k.wav/cont100 f59761303c862c7d 121153 280 
+s32_192k.wav/cont65 1945b8f71fa9173a 121153 280 
+s32_192k.wav/pause e3b99042abab5db3 125602 288 paused_at=40176
+s32_192k.wav/stop aa5cdcacd28e9571 42321 97 
+s32_192k.wav/resume 5e1b00f6a857d0be 122305 283 fpos=320180 sp=40017
+s32_192k.wav/resumebad 1945b8f71fa9173a 121153 280 ok=1 sp=0
+s32_192k.wav/vol 1bc3c974d0ca1729 121153 281 
+s32_192k.wav/change ec0ca473d67066f0 81752 189 
+s32_192k.wav/pausestop 90bf9a71441d9d71 43473 99 
+f32_48k.wav/cont100 d5a6195910c2ab1c 41159 95 
+f32_48k.wav/cont65 4ac5c22b8b1e65da 41159 95 
+f32_48k.wav/pause 48289d2fa3f1fb32 45623 103 paused_at=13496
+f32_48k.wav/stop 1d72e21e439a63c6 15656 35 
+f32_48k.wav/resume 0ee75cee4b0b84d9 42311 97 fpos=106860 sp=13352
+f32_48k.wav/resumebad 4ac5c22b8b1e65da 41159 95 ok=1 sp=0
+f32_48k.wav/vol 9d3cfbe259caac45 41159 95 
+f32_48k.wav/change c2c79ed32faefd0d 24081 55 
+f32_48k.wav/pausestop 85c2c6608ab64bc6 16808 37 
+s16_8k.wav/cont100 06b0347b70feb87b 10153 23 
+s16_8k.wav/cont65 d21a3c9cd11d9f80 10153 23 
+s16_8k.wav/pause cb70bfd74ad30bcc 14697 31 paused_at=3081
+s16_8k.wav/stop a02c85110a92d708 5321 11 
+s16_8k.wav/resume 6185e29be9d87427 11305 25 fpos=12112 sp=3017
+s16_8k.wav/resumebad d21a3c9cd11d9f80 10153 23 ok=1 sp=0
+s16_8k.wav/vol 3e296dcee35b79cb 10153 23 
+s16_8k.wav/change ce6bb272c5b64c6a 5045 11 
+s16_8k.wav/pausestop b7d8821fe24bdf08 6473 13 
+short.wav/cont100 06d752fd2684e7ee 1452 3 
+short.wav/cont65 bdd65cc48871caa1 1452 3 
+short.wav/pause b8840834e1e0e820 5928 12 paused_at=282
+short.wav/stop 892da10497d4da00 2454 5 
+short.wav/resume a89ee108f26806c6 2604 6 fpos=644 sp=150
+short.wav/resumebad bdd65cc48871caa1 1452 3 ok=1 sp=0
+short.wav/vol efb2e3a1bb7b50e5 1452 4 
+short.wav/change 1607f98465a9b4b0 1881 5 
+short.wav/pausestop 764deb1292196200 3606 7 
+tiny.wav/cont100 8ac53aea88bc5bf3 1155 3 
+tiny.wav/cont65 8ac53aea88bc5bf3 1155 3 
+tiny.wav/pause b8edbf3ca36ea053 6337 12 paused_at=1
+tiny.wav/stop 197682defc960053 1729 4 
+tiny.wav/resume 433c5f4ff4ec6ff3 1731 5 fpos=48 sp=1
+tiny.wav/resumebad 8ac53aea88bc5bf3 1155 3 ok=1 sp=0
+tiny.wav/vol 197682defc960053 1729 4 
+tiny.wav/change 819f51b293523ba4 89476 208 
+tiny.wav/pausestop 94eeb774b0f73c53 3457 7 
