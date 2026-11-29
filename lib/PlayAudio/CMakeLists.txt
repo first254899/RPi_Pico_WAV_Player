@@ -9,6 +9,7 @@ if (NOT TARGET PlayAudio)
         ${CMAKE_CURRENT_LIST_DIR}/PlayNone.cpp
         ${CMAKE_CURRENT_LIST_DIR}/PlayWav.cpp
         ${CMAKE_CURRENT_LIST_DIR}/WavParser.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/WavDecoder.cpp
     )
 
     target_link_libraries(PlayAudio INTERFACE
