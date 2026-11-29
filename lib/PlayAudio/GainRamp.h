@@ -76,7 +76,7 @@ private:
 };
 
 //=================================
-// Fader: when the decoder fades in/out (PlayWav::decode(), I2S DMA ISR only)
+// Fader: when the output fades in/out (PlayAudio::i2sFill(), I2S DMA ISR only)
 //=================================
 // - fade in at play start, unpause, recovery from an underrun, volume changes ramp too
 // - fade out on pause, stop, entry into an underrun, using the data that is already buffered

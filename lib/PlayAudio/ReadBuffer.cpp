@@ -72,7 +72,7 @@ bool ReadBuffer::fill()
         size_t space = _size - _left;
         memset(_head + _left, 0, space);
         _left += space;
-        // no printf here: fill() is called from decode() in the I2S DMA IRQ. The main loop logs the count
+        // no printf here: fill() is called by the decoder in the decode IRQ. The main loop logs the count
         _zeroFillCount = _zeroFillCount + 1;
         return false;
     }
@@ -107,7 +107,7 @@ bool ReadBuffer::shiftAll()
     return shift(_left);
 }
 
-// rebind from pos, must not be called while decode() consumes the buffer
+// rebind from pos, must not be called while the decoder consumes the buffer
 bool ReadBuffer::seek(size_t pos)
 {
     if (pos >= _eodPos) { return false; }

@@ -6,9 +6,11 @@
 
 #include "PlayAudio.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "pico/stdlib.h"
+#include "hardware/irq.h"
 
 #include "audio_codec.h"
 #include "fatfs_owner.h"
@@ -20,6 +22,31 @@ spin_lock_t* PlayAudio::spin_lock = nullptr;
 audio_buffer_pool_t* PlayAudio::ap = nullptr;
 uint8_t PlayAudio::volume = 65;
 volatile uint32_t PlayAudio::rdbufUnderrunCount = 0;
+volatile uint32_t PlayAudio::ringUnderrunCount = 0;
+int PlayAudio::decodeIrq = -1;
+PlayAudio::ring_t* PlayAudio::ring = nullptr;
+
+namespace {
+
+// ReadBuffer as DecoderInput (decode context only)
+class RdbufInput : public DecoderInput
+{
+public:
+    explicit RdbufInput(ReadBuffer* rb) : rb(rb) {}
+    const uint8_t* data() override { return rb->buf(); }
+    size_t left() override { return rb->getLeft(); }
+    void consume(size_t bytes) override { rb->shift(bytes); }
+    bool eof() override { return rb->isEof(); }
+    bool low() override { return rb->isNearEmpty(); }
+    size_t tell() override { return rb->tell(); }
+private:
+    ReadBuffer* rb;
+};
+
+// the ring (27 KB) is shared by all codecs: only one of them is bound at a time
+PlayAudio::ring_t g_ring;
+
+}  // namespace
 
 const int32_t PlayAudio::vol_table[101] = {
     0, 4, 8, 12, 16, 20, 24, 27, 29, 31,
@@ -38,14 +65,20 @@ const int32_t PlayAudio::vol_table[101] = {
 void PlayAudio::initialize()
 {
     spin_lock = spin_lock_init(spin_lock_claim_unused(true));
+    ring = &g_ring;
     i2s_setup(44100, ap);  // default 44.1 KHz
 }
 
 void PlayAudio::finalize()
 {
     spin_lock_unclaim(spin_lock_get_num(spin_lock));
-    ap = nullptr;  // decode() must not use the pool after deinit
+    ap = nullptr;  // i2sFill() must not use the pool after deinit
     i2s_audio_deinit();
+}
+
+void PlayAudio::setDecodeIrq(int irqNum)
+{
+    decodeIrq = irqNum;
 }
 
 void PlayAudio::volumeUp()
@@ -73,10 +106,16 @@ uint32_t PlayAudio::getRdbufUnderrunCount()
     return rdbufUnderrunCount;
 }
 
-PlayAudio::PlayAudio() : bound(false), playing(false), paused(false), rdbufWarning(false),
-    playGen(0), isrSilent(true), isrPlayGen(0),
+uint32_t PlayAudio::getRingUnderrunCount()
+{
+    return ringUnderrunCount;
+}
+
+PlayAudio::PlayAudio() : decoder(nullptr), eodPos(0), bound(false), decodeEnabled(false), playing(false), paused(false),
+    seeking(false), ringWarning(false), inputWait(false),
+    playGen(0), isrSilent(true), isrPlayGen(0), accum{0, 0}, accumCount(0),
     channels(2), sampFreq(0), bitRateKbps(44100*16*2/1000), bitsPerSample(16),
-    samplesPlayed(0), reinitI2s(false), levelL(0.0), levelR(0.0)
+    samplesPlayed(0), playedPos(0), reinitI2s(false), levelL(0.0), levelR(0.0)
 {
     rdbuf = ReadBuffer::getInstance();
 }
@@ -85,18 +124,10 @@ PlayAudio::~PlayAudio()
 {
 }
 
-// called on core0 before binding the file to ReadBuffer
-// decide the range [startPos, eodPos) of the stream to be decoded
-bool PlayAudio::parseHeader(size_t fpos, size_t* startPos, size_t* eodPos)
-{
-    *eodPos = static_cast<size_t>(f_size(&fil));
-    *startPos = (fpos < *eodPos) ? fpos : 0;
-    return true;
-}
-
 bool PlayAudio::play(const char* filename, size_t fpos, uint32_t samplesPlayed)
 {
     stop();  // release previous file if the track has finished by itself
+    if (decoder == nullptr) { return false; }
     FRESULT fr;
     FATFS_ASSERT_OWNER();  // core0 owns FatFs until reqBind() (see fatfs_owner.h)
     fr = f_open(&fil, (TCHAR *) filename, FA_READ);
@@ -106,14 +137,32 @@ bool PlayAudio::play(const char* filename, size_t fpos, uint32_t samplesPlayed)
     }
     setSamplesPlayed(samplesPlayed);
     // parse on core0 before binding so that core1 only reads the range to be played
-    size_t startPos, eodPos;
-    if (!parseHeader(fpos, &startPos, &eodPos)) {
+    AudioDecoder::format_t fmt;
+    AudioDecoder::stream_t st;
+    if (!decoder->open(&fil, fpos, fmt, st)) {
         f_close(&fil);
         return false;
     }
-    rdbuf->reqBind(&fil, startPos, eodPos);
+    if (!st.resumed) { setSamplesPlayed(0); }
+    channels = fmt.channels;
+    bitRateKbps = fmt.bitRateKbps;
+    bitsPerSample = fmt.bitsPerSample;
+    if (sampFreq != fmt.sampFreq) { reinitI2s = true; }  // stays requested even if this play() fails later
+    sampFreq = fmt.sampFreq;
+    eodPos = st.eodPos;
+
+    rdbuf->reqBind(&fil, st.startPos, st.eodPos);
+    ring->reset(st.startPos);
+    inputWait = false;
+    ringWarning = false;
+    accum[0] = 0;
+    accum[1] = 0;
+    accumCount = 0;
+    { uint32_t save = spin_lock_blocking(spin_lock); playedPos = st.startPos; spin_unlock(spin_lock, save); }
+    prime();  // decode ahead before the I2S IRQ starts reading the ring
     bound = true;
-    if (rdbuf->isError() && rdbuf->getLeft() == 0) {  // failed at the beginning
+    decodeEnabled = true;
+    if (rdbuf->isError() && rdbuf->getLeft() == 0 && ring->level() == 0) {  // failed at the beginning
         stop();
         return false;
     }
@@ -126,11 +175,9 @@ bool PlayAudio::play(const char* filename, size_t fpos, uint32_t samplesPlayed)
         audio_codec_dac_enable(true);
     }
 
-    // Don't manipulate rdbuf after playing = true because decode callback handles it
-    playGen = playGen + 1;  // decode() fades the new track in from silence
+    playGen = playGen + 1;  // i2sFill() fades the new track in from silence
     playing = true;
     paused = false;
-    rdbufWarning = false;
     return true;
 }
 
@@ -139,23 +186,61 @@ void PlayAudio::pause(bool flg)
     paused = flg;
 }
 
-// not to be called from decode() (ISR) because it waits for decode() and core1
+// not to be called from the IRQs because it waits for them and core1
 void PlayAudio::stop()
 {
-    // stop playing at first, decode() fades out with the data already in rdbuf
+    // stop playing at first, i2sFill() fades out with the data already in the ring
     playing = false;
     paused = false;
 
     if (bound) {
         waitSilent();
-        // decode() runs on this core (I2S DMA IRQ), so it is never in the middle of a call here,
-        // and it doesn't touch rdbuf any more once bound is false
+        // the IRQs run on this core, so they are never in the middle of a call here:
+        // the decode IRQ doesn't touch decoder/rdbuf/ring any more once decodeEnabled is false,
+        // the I2S IRQ doesn't read the ring once bound is false
+        decodeEnabled = false;
         bound = false;
         // it takes some time to stop ReadBuffer due to secondary buffer
         rdbuf->reqUnbind();  // core1 hands FatFs back to core0 at the latest here
         FATFS_ASSERT_OWNER();
+        decoder->close();
         f_close(&fil);
     }
+}
+
+bool PlayAudio::seek(uint32_t ms)
+{
+    if (!bound || decoder == nullptr) { return false; }
+    seeking = true;  // fade out like pause
+    waitSilent();
+    decodeEnabled = false;
+    bound = false;  // i2sFill() outputs silence and restarts the fader: fades in after the seek
+    rdbuf->reqUnbind();
+    FATFS_ASSERT_OWNER();
+    size_t pos;
+    uint32_t samples;
+    bool ok = decoder->seek(ms, &pos, &samples);
+    if (!ok) {  // stay where we are
+        uint32_t save = spin_lock_blocking(spin_lock);
+        pos = playedPos;
+        samples = samplesPlayed;
+        spin_unlock(spin_lock, save);
+    }
+    rdbuf->reqBind(&fil, pos, eodPos);
+    ring->reset(pos);
+    inputWait = false;
+    ringWarning = false;
+    {
+        uint32_t save = spin_lock_blocking(spin_lock);
+        playedPos = pos;
+        samplesPlayed = samples;
+        spin_unlock(spin_lock, save);
+    }
+    prime();
+    bound = true;
+    decodeEnabled = true;
+    seeking = false;
+    return ok;
 }
 
 // length of fades: about 3 ms, at least 64 frames, at most one I2S buffer
@@ -167,8 +252,8 @@ uint32_t PlayAudio::rampFrames() const
     return frames;
 }
 
-// thread context: wait until decode() has faded out (the fade is produced within the next decode() call)
-// bounded: two I2S buffer periods + 10 ms, in case decode() isn't called (e.g. another codec is selected)
+// thread context: wait until i2sFill() has faded out (the fade is produced within the next i2sFill() call)
+// bounded: two I2S buffer periods + 10 ms, in case i2sFill() isn't called (e.g. another codec is selected)
 void PlayAudio::waitSilent()
 {
     uint32_t periodMs = (sampFreq > 0) ? SAMPLES_PER_BUFFER * 1000 / sampFreq + 1 : 100;
@@ -178,7 +263,7 @@ void PlayAudio::waitSilent()
     }
 }
 
-// called from decode() (ISR) at the end of stream instead of stop()
+// called from i2sFill() (ISR) at the end of stream instead of stop()
 // resources are released by stop() or next play() from thread context
 void PlayAudio::finish()
 {
@@ -194,6 +279,12 @@ bool PlayAudio::isPlaying()
 bool PlayAudio::isPaused()
 {
     return paused;
+}
+
+uint32_t PlayAudio::totalMillis()
+{
+    if (decoder == nullptr) { return 1; }
+    return std::max(decoder->totalMillis(), elapsedMillis());
 }
 
 uint16_t PlayAudio::getU16LE(const char* ptr)
@@ -215,7 +306,7 @@ float PlayAudio::convLevelCurve(uint32_t levelInt) // assume 0 <= level <= 32768
 {
     int i;
     for (i = 0; i < 101; i++) {
-        if (levelInt*2 < vol_table[i]) { break; }
+        if (levelInt*2 < static_cast<uint32_t>(vol_table[i])) { break; }
     }
     return (float) i / 100.0;
 }
@@ -224,13 +315,6 @@ void PlayAudio::setSamplesPlayed(uint32_t value)
 {
     uint32_t save = spin_lock_blocking(spin_lock);
     samplesPlayed = value;
-    spin_unlock(spin_lock, save);
-}
-
-void PlayAudio::incSamplesPlayed(uint32_t inc)
-{
-    uint32_t save = spin_lock_blocking(spin_lock);
-    samplesPlayed += inc;
     spin_unlock(spin_lock, save);
 }
 
@@ -267,22 +351,17 @@ void PlayAudio::setLevelInt(uint32_t levelIntL, uint32_t levelIntR)
     spin_unlock(spin_lock, save);
 }
 
-void PlayAudio::decode()
+// one full I2S buffer of silence
+void PlayAudio::outputSilence()
 {
     if (ap == nullptr) { return; }
-
-    // Performs Audio Mute
 
     audio_buffer_t* buffer;
     if ((buffer = take_audio_buffer(ap, false)) == nullptr) { return; }
 
-    #ifdef DEBUG_PLAYAUDIO
-    uint32_t start = to_ms_since_boot(get_absolute_time());
-    #endif // DEBUG_PLAYAUDIO
-
     int32_t* samples = (int32_t *) buffer->buffer->bytes;
     buffer->sample_count = buffer->max_sample_count;
-    for (int i = 0; i < buffer->sample_count; i++) {
+    for (uint32_t i = 0; i < buffer->sample_count; i++) {
         samples[i*2+0] = DAC_ZERO;
         samples[i*2+1] = DAC_ZERO;
     }
@@ -290,24 +369,157 @@ void PlayAudio::decode()
     levelL = 0.0;
     levelR = 0.0;
     isrSilent = true;
-
-    #ifdef DEBUG_PLAYAUDIO
-    uint32_t time = to_ms_since_boot(get_absolute_time()) - start;
-    printf("AUDIO::decode %d ms\r\n", time);
-    #endif // DEBUG_PLAYAUDIO
 }
 
+// I2S IRQ: mute while stopped, paused, seeking or while the ring runs low (decoder or SD card too slow)
 bool PlayAudio::isMuteCondition()
 {
-    if (!playing || paused) { return true; }
-    if (!rdbufWarning && rdbuf->isNearEmpty()) {
-        rdbufWarning = true;  // insert instant mute
-        // no printf here: decode() runs in the I2S DMA IRQ. The main loop logs the count
-        rdbufUnderrunCount = rdbufUnderrunCount + 1;
-    } else if (rdbufWarning && rdbuf->isFilled()) {  // not isFull(): queue never gets full again near the end
-        rdbufWarning = false;
+    if (!playing || paused || seeking) { return true; }
+    if (!ringWarning && !ring->isEnd() && ring->level() < RING_LOW_FRAMES) {
+        ringWarning = true;  // fade out with what is left in the ring
+        // no printf here: this is the I2S DMA IRQ. The main loop logs the count
+        ringUnderrunCount = ringUnderrunCount + 1;
+    } else if (ringWarning && (ring->isEnd() || ring->full())) {  // fade in again once the ring is full
+        ringWarning = false;
     }
-    return rdbufWarning;
+    return ringWarning;
+}
+
+// I2S DMA IRQ: next I2S buffer from the ring (no decoding here)
+void PlayAudio::i2sFill()
+{
+    if (ap == nullptr) { return; }
+
+    // the ring may only be read while bound (stop() clears it after the fade-out)
+    if (!bound) {
+        fader.restart();
+        outputSilence();
+        return;
+    }
+    if (isrPlayGen != playGen) {  // new play(): fade in from silence
+        isrPlayGen = playGen;
+        fader.restart();
+    }
+
+    const bool active = !isMuteCondition();  // playing, not paused, ring not low
+    const uint32_t level = ring->level();
+    const bool end = ring->isEnd();  // level is all that is left of the track
+    const uint32_t avail = std::min(level, static_cast<uint32_t>(SAMPLES_PER_BUFFER));
+    if (!fader.begin(active, vol_table[volume], avail, end, level, rampFrames())) {
+        outputSilence();  // muted, paused, stopped or at the end: consume nothing
+        requestDecode();
+        return;
+    }
+
+    audio_buffer_t* buffer;
+    if ((buffer = take_audio_buffer(ap, false)) == nullptr) { return; }
+
+    int32_t* samples = reinterpret_cast<int32_t*>(buffer->buffer->bytes);
+    ring_t::Reader rd = ring->reader();
+    const uint32_t maxCount = std::min(avail, buffer->max_sample_count);
+    uint32_t n;  // frames consumed
+    int32_t gain;
+    for (n = 0; n < maxCount && fader.next(n, gain); n++) {
+        const int32_t* frame = rd.next();
+        for (int j = 0; j < 2; j++) {
+            const int32_t s = frame[j];
+            // gain is vol_table[volume] except during a fade: unchanged result (bit-perfect at volume 100)
+            // + DAC_ZERO wraps INT32_MAX to INT32_MIN like it always did (two's complement, no UB)
+            samples[n*2+j] = static_cast<int32_t>(static_cast<uint32_t>(GainRamp::apply(s, gain)) + DAC_ZERO);
+            accum[j] += (s/65536) * (s/65536) / 32768 * 44100 / sampFreq;  // normalized to 44100 Hz's level
+        }
+        accumCount++;
+    }
+    buffer->sample_count = n;
+    if (fader.padToFull()) {  // faded out within this buffer: silence for the rest
+        for (uint32_t i = n; i < buffer->max_sample_count; i++) {
+            samples[i*2+0] = DAC_ZERO;
+            samples[i*2+1] = DAC_ZERO;
+        }
+        buffer->sample_count = buffer->max_sample_count;
+    }
+    give_audio_buffer(ap, buffer);
+    isrSilent = fader.silent();
+    ring->consume(n);
+    {
+        uint32_t save = spin_lock_blocking(spin_lock);
+        samplesPlayed += n;
+        playedPos = ring->position();
+        spin_unlock(spin_lock, save);
+    }
+    if (n > 0 && accumCount >= 576 * sampFreq / 44100) {  // normalized to 44100 Hz's timing
+        setLevelInt(accum[0] / n, accum[1] / n);
+        accum[0] = 0;
+        accum[1] = 0;
+        accumCount = 0;
+    }
+    if (end && ring->level() == 0) { finish(); }  // not stop(): this is in ISR
+    requestDecode();
+}
+
+// I2S IRQ: let the decode context refill the ring
+void PlayAudio::requestDecode()
+{
+    if (decodeEnabled && decodeIrq >= 0 && !ring->isEnd() && ring->freeChunks() > 0) {
+        irq_set_pending(static_cast<uint>(decodeIrq));
+    }
+}
+
+// one decode() into the ring; false: nothing more to do now (ring full, waiting for input, end)
+bool PlayAudio::decodeStep(bool inIrq)
+{
+    if (ring->isEnd()) { return false; }
+    ring_t::Chunk* c = ring->writable();
+    if (c == nullptr) { return false; }
+    if (inputWait) {
+        if (!rdbuf->isFilled()) { return false; }  // same hysteresis as the former instant mute
+        inputWait = false;
+    }
+    RdbufInput in(rdbuf);
+    const size_t pos = in.tell();
+    uint32_t frames = 0;
+    AudioDecoder::result_t r = decoder->decode(in, c->pcm, RING_CHUNK_FRAMES, &frames);
+    if (frames > 0) {
+        c->frames = frames;
+        c->posStep = decoder->bytesPerFrame();
+        c->srcPos = pos;
+        c->srcEnd = in.tell();
+        ring->commit();
+    }
+    if (r != AudioDecoder::DEC_OK) {
+        ring->setEnd();  // decode error: like the end of the stream
+        return false;
+    }
+    if (frames == 0) {
+        if (in.low()) {
+            inputWait = true;
+            // no printf in the IRQ: the main loop logs the count. Priming (thread) waits silently
+            if (inIrq) { rdbufUnderrunCount = rdbufUnderrunCount + 1; }
+        }
+        return false;
+    }
+    return true;
+}
+
+// decode context (low priority IRQ): fill the ring
+void PlayAudio::decodePump()
+{
+    if (!decodeEnabled) { return; }
+    for (uint32_t i = 0; i < RING_CHUNKS; i++) {
+        if (!decodeStep(true)) { break; }
+    }
+}
+
+// thread context, decodeEnabled == false: fill the ring before playing (waits for core1 if needed)
+void PlayAudio::prime()
+{
+    absolute_time_t until = make_timeout_time_ms(500);
+    while (!ring->isEnd() && ring->freeChunks() > 0 && !time_reached(until)) {
+        if (!decodeStep(false)) {
+            if (!inputWait) { break; }
+            sleep_us(100);  // core1 is reading: the decode IRQ will continue if this times out
+        }
+    }
 }
 
 uint32_t PlayAudio::elapsedMillis()
@@ -318,8 +530,10 @@ uint32_t PlayAudio::elapsedMillis()
 void PlayAudio::getCurrentPosition(size_t* fpos, uint32_t* samplesPlayed)
 {
     if (playing) {
-        *fpos = rdbuf->tell();
-        *samplesPlayed = getSamplesPlayed();
+        uint32_t save = spin_lock_blocking(spin_lock);
+        *fpos = playedPos;
+        *samplesPlayed = this->samplesPlayed;
+        spin_unlock(spin_lock, save);
     } else {
         *fpos = 0;
         *samplesPlayed = 0;
