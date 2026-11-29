@@ -79,3 +79,31 @@ add_test(NAME lcd_text COMMAND test_lcd_text)
 add_test(NAME gain_ramp COMMAND test_gain_ramp)
 add_test(NAME tag_read COMMAND test_tag_read)
 add_test(NAME file_menu COMMAND test_file_menu)
+
+# WAV playback end to end (PlayAudio, WavDecoder, ReadBuffer with core1 as a thread, simulated I2S
+# and decode interrupts) compared with the output of the code before decoding moved out of the
+# I2S IRQ (test/golden/playback_wav.txt, made by test/make_playback_golden.sh)
+set(PLAYAUDIO_DIR ${CMAKE_CURRENT_LIST_DIR}/../lib/PlayAudio)
+set(PLAYBACK_SOURCES
+    ${PLAYAUDIO_DIR}/audio_codec.cpp
+    ${PLAYAUDIO_DIR}/PlayAudio.cpp
+    ${PLAYAUDIO_DIR}/PlayNone.cpp
+    ${PLAYAUDIO_DIR}/PlayWav.cpp
+    ${PLAYAUDIO_DIR}/ReadBuffer.cpp
+    ${PLAYAUDIO_DIR}/WavDecoder.cpp
+    ${PLAYAUDIO_DIR}/WavParser.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/fatfs_owner_stub.c
+)
+# lib/PlayAudio first: its quoted includes must not pick up test/stubs/PlayAudio.h
+set(PLAYBACK_INCLUDES ${PLAYAUDIO_DIR} ${CMAKE_CURRENT_LIST_DIR}/stubs_play ${CMAKE_CURRENT_LIST_DIR}/stubs ${CMAKE_CURRENT_LIST_DIR}/../lib/fatfs_owner)
+foreach(t test_playback test_decoder)
+    add_executable(${t} ${t}.cpp ${PLAYBACK_SOURCES})
+    target_include_directories(${t} PRIVATE ${PLAYBACK_INCLUDES})
+    target_compile_options(${t} PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(${t} PRIVATE -fsanitize=address,undefined)
+    target_link_libraries(${t} PRIVATE Threads::Threads)
+endforeach()
+add_test(NAME playback COMMAND test_playback ${CMAKE_CURRENT_LIST_DIR}/golden/playback_wav_rdbuf8.txt)
+add_test(NAME playback_vs_old COMMAND test_playback ${CMAKE_CURRENT_LIST_DIR}/golden/playback_wav.txt
+    ${CMAKE_CURRENT_LIST_DIR}/golden/playback_wav_expected_diffs.txt)
+add_test(NAME decoder COMMAND test_decoder)
