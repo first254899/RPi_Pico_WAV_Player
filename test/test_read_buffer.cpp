@@ -106,8 +106,10 @@ static void playRange(ReadBuffer* rb, const std::vector<uint8_t>& file, size_t s
     fil.file = &file;
     fil.readDelayUs = delayUs;
     rb->reqBind(&fil, start, eod);
-    // FatFs ownership: core1 keeps it while more than the initial fill (the lookahead) is left to read
-    if (start < eod && eod - start > 3456 * 8) { CHECK(fatfs_owner_core == 1); }
+    // FatFs ownership: core1 keeps it while more than it can have read by now is left: the initial fill
+    // (the lookahead, 8 items) plus the item freed by reqBind()'s own fill(), which core1 may already
+    // have refilled (the bound was 8 items, which raced with that refill)
+    if (start < eod && eod - start > 3456 * 9) { CHECK(fatfs_owner_core == 1); }
     Played p = consume(rb, chunk);
     // core1 handed FatFs back before core0 saw the end of data: core0 may e.g. look for the next track now
     CHECK(fatfs_owner_core == 0);
